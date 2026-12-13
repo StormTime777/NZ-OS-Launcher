@@ -74,7 +74,7 @@ fn launch_gui(
     initial_crash: Option<CrashDetails>,
 ) -> Result<()> {
     let initial_size = if initial_crash.is_some() {
-        [520.0, 390.0]
+        [540.0, 345.0]
     } else {
         [554.0, 650.0]
     };

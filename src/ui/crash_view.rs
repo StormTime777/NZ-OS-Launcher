@@ -2,7 +2,7 @@ use super::app::open_folder;
 use super::themes::Theme;
 use crate::mclogs::upload_to_mclogs;
 use crate::runner::CrashDetails;
-use eframe::egui::{self, RichText, Rounding, Vec2};
+use eframe::egui::{self, Color32, RichText, Rounding, Vec2};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 
@@ -57,47 +57,78 @@ impl CrashViewState {
             }
         }
 
-        ui.label(
-            RichText::new("Сбой запуска Minecraft")
-                .size(18.0)
-                .strong()
-                .color(theme.warning),
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(
+                RichText::new("[!]")
+                    .size(16.5)
+                    .strong()
+                    .color(theme.warning),
+            );
+            ui.label(
+                RichText::new("СБОЙ ЗАПУСКА MINECRAFT")
+                    .size(16.5)
+                    .strong()
+                    .color(theme.title),
+            );
+        });
+
+        ui.add_space(6.0);
+        let (line_rect, _) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), 2.0),
+            egui::Sense::hover(),
         );
-        ui.add_space(8.0);
+        if ui.is_rect_visible(line_rect) {
+            ui.painter()
+                .rect_filled(line_rect, Rounding::ZERO, theme.warning);
+        }
+
+        ui.add_space(10.0);
+
+        let dim_border = Color32::from_rgb(72, 76, 84);
+        let btn_bg = Color32::from_rgb(20, 21, 24);
+        let btn_border = Color32::from_rgb(138, 144, 154);
 
         egui::Frame::none()
             .fill(theme.panel)
-            .stroke(egui::Stroke::new(1.0_f32, theme.border))
+            .stroke(egui::Stroke::new(1.0_f32, dim_border))
             .rounding(Rounding::ZERO)
-            .inner_margin(egui::Margin::same(12.0))
+            .inner_margin(egui::Margin::same(10.0))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 egui::ScrollArea::vertical()
-                    .max_height(155.0)
+                    .max_height(126.0)
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(&self.details.summary)
-                                .size(13.0)
-                                .color(theme.fg),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&self.details.summary)
+                                    .size(12.5)
+                                    .color(theme.fg),
+                            )
+                            .wrap(),
                         );
                         if let Some(path) = &self.details.report_path {
                             ui.add_space(6.0);
-                            ui.label(
-                                RichText::new(format!("Файл: {}", path.display()))
-                                    .size(11.5)
-                                    .color(theme.secondary),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!("Файл:\n{}", path.display()))
+                                        .size(11.5)
+                                        .color(theme.secondary),
+                                )
+                                .wrap(),
                             );
                         }
                     });
             });
 
-        ui.add_space(12.0);
+        ui.add_space(8.0);
 
         egui::Frame::none()
             .fill(theme.panel)
-            .stroke(egui::Stroke::new(1.0_f32, theme.border))
+            .stroke(egui::Stroke::new(1.0_f32, dim_border))
             .rounding(Rounding::ZERO)
-            .inner_margin(egui::Margin::symmetric(12.0, 10.0))
+            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 if self.uploading {
@@ -105,7 +136,7 @@ impl CrashViewState {
                         ui.spinner();
                         ui.label(
                             RichText::new("Загрузка полного лога на MCLogs...")
-                                .size(13.0)
+                                .size(12.5)
                                 .color(theme.fg),
                         );
                     });
@@ -119,8 +150,8 @@ impl CrashViewState {
                         );
                         ui.hyperlink_to(
                             RichText::new(url.as_str())
-                                .size(13.0)
-                                .color(theme.accent),
+                                .size(12.5)
+                                .color(theme.title),
                             url.as_str(),
                         );
 
@@ -128,17 +159,19 @@ impl CrashViewState {
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 let copy_label = if self.copied {
-                                    "Скопировано"
+                                    "[ Скопировано ]"
                                 } else {
-                                    "Копировать"
+                                    "[ Копировать ]"
                                 };
                                 let copy_btn = egui::Button::new(
                                     RichText::new(copy_label)
                                         .size(12.0)
-                                        .color(theme.accent_text),
+                                        .color(theme.title),
                                 )
-                                .fill(theme.accent)
-                                .rounding(Rounding::ZERO);
+                                .fill(btn_bg)
+                                .stroke(egui::Stroke::new(1.0_f32, btn_border))
+                                .rounding(Rounding::ZERO)
+                                .min_size(Vec2::new(0.0, 28.0));
 
                                 if ui
                                     .add(copy_btn)
@@ -153,23 +186,39 @@ impl CrashViewState {
                     });
                 } else {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Нужно скинуть лог другу или в поддержку?")
-                                .size(12.5)
-                                .color(theme.secondary),
+                        ui.spacing_mut().item_spacing.x = 12.0;
+
+                        let upload_btn = egui::Button::new(
+                            RichText::new("[ Загрузить на MCLogs ]")
+                                .size(12.0)
+                                .color(theme.title),
+                        )
+                        .fill(btn_bg)
+                        .stroke(egui::Stroke::new(1.0_f32, btn_border))
+                        .rounding(Rounding::ZERO)
+                        .min_size(Vec2::new(0.0, 28.0));
+
+                        let btn_w = 175.0;
+                        let label_w = (ui.available_width() - btn_w - 12.0).max(80.0);
+
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(label_w, 28.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("Скинуть лог другу или в поддержку?")
+                                            .size(12.0)
+                                            .color(theme.secondary),
+                                    )
+                                    .wrap(),
+                                );
+                            },
                         );
+
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
-                                let upload_btn = egui::Button::new(
-                                    RichText::new("Загрузить на MCLogs")
-                                        .size(12.5)
-                                        .strong()
-                                        .color(theme.accent_text),
-                                )
-                                .fill(theme.accent)
-                                .rounding(Rounding::ZERO);
-
                                 if ui
                                     .add(upload_btn)
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -197,58 +246,60 @@ impl CrashViewState {
 
                 if let Some(err) = &self.upload_error {
                     ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(err.as_str())
-                            .size(12.0)
-                            .color(theme.warning),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(err.as_str())
+                                .size(11.5)
+                                .color(theme.warning),
+                        )
+                        .wrap(),
                     );
                 }
             });
 
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.horizontal(|ui| {
-                let folder_btn = egui::Button::new(
-                    RichText::new("Открыть папку game")
-                        .size(12.5)
-                        .color(theme.fg),
-                )
-                .fill(theme.panel)
-                .stroke(egui::Stroke::new(1.0_f32, theme.border))
-                .rounding(Rounding::ZERO)
-                .min_size(Vec2::new(0.0, 34.0));
+        ui.add_space(10.0);
 
-                if ui
-                    .add(folder_btn)
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    open_folder(game_dir);
-                }
+        ui.horizontal(|ui| {
+            let folder_btn = egui::Button::new(
+                RichText::new("[ Открыть папку game ]")
+                    .size(12.0)
+                    .color(theme.title),
+            )
+            .fill(btn_bg)
+            .stroke(egui::Stroke::new(1.0_f32, btn_border))
+            .rounding(Rounding::ZERO)
+            .min_size(Vec2::new(0.0, 30.0));
 
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        let back_btn = egui::Button::new(
-                            RichText::new("В настройки")
-                                .size(13.0)
-                                .strong()
-                                .color(theme.fg),
-                        )
-                        .fill(theme.panel)
-                        .stroke(egui::Stroke::new(1.0_f32, theme.border))
-                        .rounding(Rounding::ZERO)
-                        .min_size(Vec2::new(124.0, 34.0));
+            if ui
+                .add(folder_btn)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                open_folder(game_dir);
+            }
 
-                        if ui
-                            .add(back_btn)
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            action = CrashViewAction::BackToSettings;
-                        }
-                    },
-                );
-            });
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let back_btn = egui::Button::new(
+                        RichText::new("[ В настройки ]")
+                            .size(12.0)
+                            .color(theme.title),
+                    )
+                    .fill(btn_bg)
+                    .stroke(egui::Stroke::new(1.0_f32, btn_border))
+                    .rounding(Rounding::ZERO)
+                    .min_size(Vec2::new(128.0, 30.0));
+
+                    if ui
+                        .add(back_btn)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        action = CrashViewAction::BackToSettings;
+                    }
+                },
+            );
         });
 
         action

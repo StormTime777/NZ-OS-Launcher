@@ -16,7 +16,7 @@ use sysinfo::System;
 const OS_LABEL: &str = "NZ-OS";
 const SETTINGS_SIZE: Vec2 = Vec2::new(554.0, 630.0);
 const PROGRESS_SIZE: Vec2 = Vec2::new(420.0, 162.0);
-const CRASH_SIZE: Vec2 = Vec2::new(520.0, 390.0);
+const CRASH_SIZE: Vec2 = Vec2::new(540.0, 345.0);
 const TITLEBAR_HEIGHT: f32 = 32.0;
 
 const FONT_MINAFCODE_REGULAR: &[u8] = include_bytes!("../../MinafCode.ttf");
@@ -519,10 +519,9 @@ impl eframe::App for LauncherApp {
                 });
         }
 
-        let panel_fill = if matches!(self.screen, Screen::Installing { .. }) {
-            theme.terminal_bg
-        } else {
-            theme.bg
+        let panel_fill = match self.screen {
+            Screen::Settings => theme.bg,
+            Screen::Installing { .. } | Screen::Crash(_) => theme.terminal_bg,
         };
 
         let panel_margin = match self.screen {
