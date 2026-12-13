@@ -5,13 +5,12 @@ use super::themes::Theme;
 use super::widgets::titlebar_button;
 use crate::downloader::download_and_install_pack;
 use crate::installer::{ensure_optifine, install_minecraft, ProgressUpdate};
-use crate::runner::{launch_minecraft, CrashDetails, LaunchOutcome};
+use crate::runner::{launch_minecraft_with_pid, CrashDetails, LaunchOutcome};
 use crate::settings::{LauncherPaths, LauncherSettings, RamRecommendation};
 use eframe::egui::{self, Color32, RichText, Rounding, Vec2};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::time::Duration;
 use sysinfo::System;
 
 const OS_LABEL: &str = "NZ-OS";
@@ -20,10 +19,10 @@ const PROGRESS_SIZE: Vec2 = Vec2::new(420.0, 162.0);
 const CRASH_SIZE: Vec2 = Vec2::new(520.0, 390.0);
 const TITLEBAR_HEIGHT: f32 = 32.0;
 
-const FONT_MC_REGULAR: &[u8] = include_bytes!("../../MinecraftDefault.ttf");
-const FONT_MC_BOLD: &[u8] = include_bytes!("../../MinecraftDefault-Bold.ttf");
-const FONT_MC_ITALIC: &[u8] = include_bytes!("../../MinecraftDefault-Italic.ttf");
-const FONT_MC_BOLD_ITALIC: &[u8] = include_bytes!("../../MinecraftDefault-BoldItalic.ttf");
+const FONT_MINAFCODE_REGULAR: &[u8] = include_bytes!("../../MinafCode.ttf");
+const FONT_MINAFCODE_BOLD: &[u8] = include_bytes!("../../MinafCode-Bold.ttf");
+const FONT_MINAFCODE_ITALIC: &[u8] = include_bytes!("../../MinafCode-Italic.ttf");
+const FONT_MINAFCODE_BOLD_ITALIC: &[u8] = include_bytes!("../../MinafCode-BoldItalic.ttf");
 
 pub fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -35,29 +34,31 @@ pub fn setup_fonts(ctx: &egui::Context) {
         baseline_offset_factor: 0.0,
     };
 
-    let mut reg = egui::FontData::from_static(FONT_MC_REGULAR);
+    let mut reg = egui::FontData::from_static(FONT_MINAFCODE_REGULAR);
     reg.tweak = tweak;
-    let mut bold = egui::FontData::from_static(FONT_MC_BOLD);
+    let mut bold = egui::FontData::from_static(FONT_MINAFCODE_BOLD);
     bold.tweak = tweak;
-    let mut italic = egui::FontData::from_static(FONT_MC_ITALIC);
+    let mut italic = egui::FontData::from_static(FONT_MINAFCODE_ITALIC);
     italic.tweak = tweak;
-    let mut bold_italic = egui::FontData::from_static(FONT_MC_BOLD_ITALIC);
+    let mut bold_italic = egui::FontData::from_static(FONT_MINAFCODE_BOLD_ITALIC);
     bold_italic.tweak = tweak;
 
-    fonts.font_data.insert("mc_regular".to_owned(), reg);
-    fonts.font_data.insert("mc_bold".to_owned(), bold);
-    fonts.font_data.insert("mc_italic".to_owned(), italic);
+    fonts.font_data.insert("minafcode_regular".to_owned(), reg);
+    fonts.font_data.insert("minafcode_bold".to_owned(), bold);
     fonts
         .font_data
-        .insert("mc_bold_italic".to_owned(), bold_italic);
+        .insert("minafcode_italic".to_owned(), italic);
+    fonts
+        .font_data
+        .insert("minafcode_bold_italic".to_owned(), bold_italic);
 
     if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-        family.insert(0, "mc_regular".to_owned());
-        family.insert(1, "mc_bold".to_owned());
+        family.insert(0, "minafcode_regular".to_owned());
+        family.insert(1, "minafcode_bold".to_owned());
     }
     if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        family.insert(0, "mc_regular".to_owned());
-        family.insert(1, "mc_bold".to_owned());
+        family.insert(0, "minafcode_regular".to_owned());
+        family.insert(1, "minafcode_bold".to_owned());
     }
 
     ctx.set_fonts(fonts);
@@ -153,8 +154,6 @@ fn draw_retro_segmented_bar(ui: &mut egui::Ui, percent: u8) {
 
 enum WorkerEvent {
     Progress(ProgressUpdate),
-    GameStarted,
-    Done,
     Crashed(CrashDetails),
     Error(String),
 }
@@ -179,7 +178,6 @@ pub struct LauncherApp {
     icon_nz: Option<egui::TextureHandle>,
     icons_loaded: bool,
     skin_preview: SkinPreview,
-    hidden_in_background: bool,
     screen: Screen,
 }
 
@@ -208,13 +206,22 @@ impl LauncherApp {
             icon_nz: None,
             icons_loaded: false,
             skin_preview,
-            hidden_in_background: false,
             screen: Screen::Settings,
         }
     }
 
+    pub fn new_crash(
+        paths: LauncherPaths,
+        settings: LauncherSettings,
+        details: CrashDetails,
+    ) -> Self {
+        let mut app = Self::new(paths, settings);
+        let _ = crate::append_error_log(&app.paths, &details.summary);
+        app.screen = Screen::Crash(CrashViewState::new(details));
+        app
+    }
+
     fn return_to_settings(&mut self, ctx: &egui::Context) {
-        self.hidden_in_background = false;
         self.ram_rec = self.paths.recommend_ram(self.max_system_ram);
         if let Ok(saved) = self.paths.load_settings() {
             self.settings.ram_gb = saved.ram_gb.clamp(1, self.max_system_ram);
@@ -225,12 +232,8 @@ impl LauncherApp {
     }
 
     fn show_crash_screen(&mut self, ctx: &egui::Context, details: CrashDetails) {
-        self.hidden_in_background = false;
         let _ = crate::append_error_log(&self.paths, &details.summary);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         resize_and_center(ctx, CRASH_SIZE);
-
         self.screen = Screen::Crash(CrashViewState::new(details));
     }
 
@@ -292,7 +295,6 @@ impl LauncherApp {
                             .on_hover_text("Закрыть")
                             .clicked()
                             {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                                 std::process::exit(0);
                             }
 
@@ -414,39 +416,41 @@ impl LauncherApp {
                     status: "Запуск Minecraft...".to_string(),
                 });
 
-                let tx_started = tx.clone();
-                let ctx_started = ctx_clone.clone();
-                let on_spawned = Box::new(move || {
-                    let _ = tx_started.send(WorkerEvent::GameStarted);
-                    ctx_started.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                    ctx_started.request_repaint();
+                let exe_path = std::env::current_exe().ok();
+                let on_pid_spawned = Box::new(move |pid: u32| {
+                    if let Some(exe) = exe_path {
+                        let mut watch_cmd = std::process::Command::new(exe);
+                        watch_cmd.arg("--watch-crash").arg(pid.to_string());
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            watch_cmd.creation_flags(0x0800_0000);
+                        }
+                        let _ = watch_cmd.spawn();
+                    }
+                    std::process::exit(0);
                 });
 
-                launch_minecraft(
+                launch_minecraft_with_pid(
                     &paths,
                     &settings.username,
                     settings.ram_gb,
                     &settings.java_args,
                     settings.use_ely_by,
-                    Some(on_spawned),
+                    Some(on_pid_spawned),
                 )
             });
 
             match result {
                 Ok(LaunchOutcome::Clean) => {
-                    let _ = tx.send(WorkerEvent::Done);
                     std::process::exit(0);
                 }
                 Ok(LaunchOutcome::Crashed(details)) => {
                     let _ = tx.send(WorkerEvent::Crashed(details));
-                    ctx_clone.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx_clone.send_viewport_cmd(egui::ViewportCommand::Focus);
                     ctx_clone.request_repaint();
                 }
                 Err(e) => {
                     let _ = tx.send(WorkerEvent::Error(format!("{e:?}")));
-                    ctx_clone.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx_clone.send_viewport_cmd(egui::ViewportCommand::Focus);
                     ctx_clone.request_repaint();
                 }
             }
@@ -454,44 +458,11 @@ impl LauncherApp {
 
         resize_and_center(ctx, PROGRESS_SIZE);
 
-        self.hidden_in_background = false;
         self.screen = Screen::Installing {
             percent: 0,
             status: "Подготовка...".to_string(),
             rx,
         };
-    }
-
-    fn poll_background_worker(&mut self, ctx: &egui::Context) -> bool {
-        let mut crashed: Option<CrashDetails> = None;
-        let mut error_msg: Option<String> = None;
-
-        if let Screen::Installing { rx, .. } = &mut self.screen {
-            while let Ok(ev) = rx.try_recv() {
-                match ev {
-                    WorkerEvent::Done => std::process::exit(0),
-                    WorkerEvent::Crashed(details) => crashed = Some(details),
-                    WorkerEvent::Error(err) => error_msg = Some(err),
-                    _ => {}
-                }
-            }
-        }
-
-        if let Some(details) = crashed {
-            self.show_crash_screen(ctx, details);
-            false
-        } else if let Some(err) = error_msg {
-            self.hidden_in_background = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            crate::log_and_show_error(&self.paths, &err);
-            self.return_to_settings(ctx);
-            false
-        } else {
-            std::thread::sleep(Duration::from_millis(250));
-            ctx.request_repaint_after(Duration::from_millis(250));
-            true
-        }
     }
 }
 
@@ -501,12 +472,8 @@ impl eframe::App for LauncherApp {
             std::process::exit(0);
         }
 
-        if self.hidden_in_background && self.poll_background_worker(ctx) {
-            return;
-        }
-
         if !self.icons_loaded {
-            self.icon_nz = load_icon_texture(ctx, "launcher_icon_nz_os", crate::ICON_NZ_OS_BYTES);
+            self.icon_nz = load_icon_texture(ctx, "launcher_icon_16", crate::ICON_16_BYTES);
             self.icons_loaded = true;
         }
 
@@ -591,7 +558,6 @@ impl eframe::App for LauncherApp {
                     status,
                     rx,
                 } => {
-                    let mut finished = false;
                     let mut error_msg = None;
 
                     while let Ok(ev) = rx.try_recv() {
@@ -600,11 +566,6 @@ impl eframe::App for LauncherApp {
                                 *percent = upd.percent;
                                 *status = upd.status;
                             }
-                            WorkerEvent::GameStarted => {
-                                self.hidden_in_background = true;
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                            }
-                            WorkerEvent::Done => finished = true,
                             WorkerEvent::Crashed(details) => pending_crash = Some(details),
                             WorkerEvent::Error(err) => error_msg = Some(err),
                         }
@@ -641,13 +602,7 @@ impl eframe::App for LauncherApp {
                     ui.add_space(12.0);
                     draw_retro_segmented_bar(ui, *percent);
 
-                    if finished {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        std::process::exit(0);
-                    } else if let Some(err) = error_msg {
-                        self.hidden_in_background = false;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    if let Some(err) = error_msg {
                         crate::log_and_show_error(&self.paths, &err);
                         go_back_to_settings = true;
                     }

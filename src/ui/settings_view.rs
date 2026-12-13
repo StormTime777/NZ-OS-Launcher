@@ -300,14 +300,18 @@ pub fn render_settings_view(
         });
 
     ui.add_space(16.0);
-    ui.checkbox(state.force_update, "Принудительно обновить сборку");
-    ui.add_space(6.0);
-    ui.checkbox(
-        &mut state.settings.no_gui,
-        "При следующем запуске пропустить GUI",
-    );
-    ui.add_space(6.0);
-    ui.checkbox(&mut state.settings.use_ely_by, "Система скинов Ely.by");
+    // Отодвигаем текст от квадрата галочки на 1 пиксель вправо
+    ui.scope(|ui| {
+        ui.spacing_mut().icon_spacing += 1.0;
+        ui.checkbox(state.force_update, "Принудительно обновить сборку");
+        ui.add_space(6.0);
+        ui.checkbox(
+            &mut state.settings.no_gui,
+            "При следующем запуске пропустить GUI",
+        );
+        ui.add_space(6.0);
+        ui.checkbox(&mut state.settings.use_ely_by, "Система скинов Ely.by");
+    });
 
     if let Some(warn) = state.warning {
         ui.add_space(8.0);

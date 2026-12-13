@@ -9,12 +9,14 @@ mod ui;
 
 use anyhow::Result;
 use eframe::egui;
+use runner::CrashDetails;
 use settings::{LauncherPaths, LauncherSettings};
 use std::fs;
 use std::io::Write;
 use std::sync::Arc;
 
-pub const ICON_NZ_OS_BYTES: &[u8] = include_bytes!("../nz_os.ico");
+pub const ICON_16_BYTES: &[u8] = include_bytes!("../icon16x16.png");
+pub const ICON_32_BYTES: &[u8] = include_bytes!("../icon32x32.png");
 
 fn main() {
     let paths = match LauncherPaths::new() {
@@ -31,7 +33,7 @@ fn main() {
 }
 
 pub fn load_window_icon() -> Option<egui::IconData> {
-    let img = image::load_from_memory(ICON_NZ_OS_BYTES).ok()?.to_rgba8();
+    let img = image::load_from_memory(ICON_32_BYTES).ok()?.to_rgba8();
     let (width, height) = img.dimensions();
     Some(egui::IconData {
         rgba: img.into_raw(),
@@ -44,44 +46,128 @@ fn run(paths: &LauncherPaths) -> Result<()> {
     paths.initialize()?;
     let mut settings = paths.load_settings()?;
 
-    let force_gui = std::env::args().any(|a| a.eq_ignore_ascii_case("--gui"));
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--watch-crash") {
+        if let Some(pid_str) = args.get(pos + 1) {
+            if let Ok(pid) = pid_str.parse::<u32>() {
+                watch_game_and_show_crash(paths, pid)?;
+                return Ok(());
+            }
+        }
+    }
+
+    let force_gui = args.iter().any(|a| a.eq_ignore_ascii_case("--gui"));
     let no_gui = settings.no_gui && !force_gui;
 
     if no_gui {
         run_headless(paths, &mut settings)?;
     } else {
-        let mut viewport = egui::ViewportBuilder::default()
-            .with_title("// Terminal")
-            .with_decorations(false)
-            .with_inner_size([554.0, 650.0])
-            .with_resizable(false)
-            .with_maximize_button(false);
-
-        if let Some(icon) = load_window_icon() {
-            viewport = viewport.with_icon(Arc::new(icon));
-        }
-
-        let options = eframe::NativeOptions {
-            viewport,
-            centered: true,
-            ..Default::default()
-        };
-
-        let app = ui::LauncherApp::new(paths.clone(), settings);
-        eframe::run_native(
-            "// Terminal",
-            options,
-            Box::new(move |cc| {
-                #[cfg(windows)]
-                apply_window_icon(cc);
-
-                ui::setup_fonts(&cc.egui_ctx);
-                Ok(Box::new(app))
-            }),
-        )
-        .map_err(|e| anyhow::anyhow!("Ошибка запуска GUI: {e}"))?;
+        launch_gui(paths, settings, None)?;
     }
 
+    Ok(())
+}
+
+fn launch_gui(
+    paths: &LauncherPaths,
+    settings: LauncherSettings,
+    initial_crash: Option<CrashDetails>,
+) -> Result<()> {
+    let initial_size = if initial_crash.is_some() {
+        [520.0, 390.0]
+    } else {
+        [554.0, 650.0]
+    };
+
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("// Terminal")
+        .with_decorations(false)
+        .with_inner_size(initial_size)
+        .with_resizable(false)
+        .with_maximize_button(false);
+
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+
+    let options = eframe::NativeOptions {
+        viewport,
+        centered: true,
+        ..Default::default()
+    };
+
+    let app = if let Some(details) = initial_crash {
+        ui::LauncherApp::new_crash(paths.clone(), settings, details)
+    } else {
+        ui::LauncherApp::new(paths.clone(), settings)
+    };
+
+    eframe::run_native(
+        "// Terminal",
+        options,
+        Box::new(move |cc| {
+            #[cfg(windows)]
+            apply_window_icon(cc);
+
+            ui::setup_fonts(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("Ошибка запуска GUI: {e}"))?;
+
+    Ok(())
+}
+
+#[cfg(windows)]
+fn watch_game_and_show_crash(paths: &LauncherPaths, pid: u32) -> Result<()> {
+    use std::ffi::c_void;
+
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const INFINITE: u32 = 0xFFFF_FFFF;
+    const STILL_ACTIVE: u32 = 259;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        fn GetExitCodeProcess(handle: *mut c_void, exit_code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    let launch_time = std::time::SystemTime::now();
+    let mut exit_code: Option<i32> = None;
+
+    unsafe {
+        let handle = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if !handle.is_null() {
+            WaitForSingleObject(handle, INFINITE);
+            let mut code: u32 = 0;
+            if GetExitCodeProcess(handle, &mut code) != 0 && code != STILL_ACTIVE {
+                exit_code = Some(code as i32);
+            }
+            CloseHandle(handle);
+        }
+    }
+
+    let has_crash_file = runner::find_recent_crash_report(&paths.game, launch_time).is_some()
+        || runner::find_recent_hs_err(&paths.game, launch_time).is_some();
+
+    if !has_crash_file && runner::is_graceful_shutdown(&paths.game) {
+        return Ok(());
+    }
+
+    if exit_code == Some(0) && !has_crash_file {
+        return Ok(());
+    }
+
+    let details = runner::diagnose_crash(paths, launch_time, exit_code);
+    let settings = paths.load_settings()?;
+    launch_gui(paths, settings, Some(details))
+}
+
+#[cfg(not(windows))]
+fn watch_game_and_show_crash(_paths: &LauncherPaths, _pid: u32) -> Result<()> {
     Ok(())
 }
 
@@ -180,79 +266,31 @@ pub fn apply_window_icon<H: raw_window_handle::HasWindowHandle>(window: &H) {
         ) -> isize;
         fn SendMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
         fn DestroyIcon(hicon: isize) -> i32;
-        fn GetSystemMetrics(nindex: i32) -> i32;
     }
 
-    fn create_hicon_from_ico(ico_bytes: &[u8], desired_size: i32) -> isize {
-        if ico_bytes.len() < 6 {
-            return 0;
-        }
-        let count = u16::from_le_bytes([ico_bytes[4], ico_bytes[5]]) as usize;
-        if count == 0 || ico_bytes.len() < 6 + count * 16 {
-            return 0;
-        }
-
-        let mut best: Option<(usize, usize, i32)> = None;
-        for i in 0..count {
-            let off = 6 + i * 16;
-            let w = if ico_bytes[off] == 0 {
-                256
-            } else {
-                ico_bytes[off] as i32
-            };
-            let size = u32::from_le_bytes([
-                ico_bytes[off + 8],
-                ico_bytes[off + 9],
-                ico_bytes[off + 10],
-                ico_bytes[off + 11],
-            ]) as usize;
-            let img_off = u32::from_le_bytes([
-                ico_bytes[off + 12],
-                ico_bytes[off + 13],
-                ico_bytes[off + 14],
-                ico_bytes[off + 15],
-            ]) as usize;
-
-            if img_off.saturating_add(size) > ico_bytes.len() {
-                continue;
-            }
-            let diff = (w - desired_size).abs();
-            if best.map_or(true, |(_, _, best_diff)| diff < best_diff) {
-                best = Some((img_off, size, diff));
-            }
-        }
-
-        if let Some((img_off, size, _)) = best {
-            unsafe {
-                CreateIconFromResourceEx(
-                    ico_bytes.as_ptr().add(img_off),
-                    size as u32,
-                    1,
-                    0x00030000,
-                    desired_size,
-                    desired_size,
-                    0,
-                )
-            }
-        } else {
-            0
+    fn create_hicon_from_png(png_bytes: &[u8], size: i32) -> isize {
+        unsafe {
+            CreateIconFromResourceEx(
+                png_bytes.as_ptr(),
+                png_bytes.len() as u32,
+                1,
+                0x00030000,
+                size,
+                size,
+                0,
+            )
         }
     }
 
     const WM_SETICON: u32 = 0x0080;
     const ICON_SMALL: usize = 0;
     const ICON_BIG: usize = 1;
-    const SM_CXICON: i32 = 11;
-    const SM_CXSMICON: i32 = 49;
 
     if let Ok(handle) = window.window_handle() {
         if let RawWindowHandle::Win32(win32) = handle.as_raw() {
             let hwnd = win32.hwnd.get();
-            let small_sz = unsafe { GetSystemMetrics(SM_CXSMICON).max(16) };
-            let big_sz = unsafe { GetSystemMetrics(SM_CXICON).max(32) };
-
-            let hicon_small = create_hicon_from_ico(ICON_NZ_OS_BYTES, small_sz);
-            let hicon_big = create_hicon_from_ico(ICON_NZ_OS_BYTES, big_sz);
+            let hicon_small = create_hicon_from_png(ICON_16_BYTES, 16);
+            let hicon_big = create_hicon_from_png(ICON_32_BYTES, 32);
 
             unsafe {
                 if hicon_small != 0 {

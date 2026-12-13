@@ -40,6 +40,24 @@ pub fn launch_minecraft(
     use_ely_by: bool,
     on_spawned: Option<Box<dyn FnOnce() + Send>>,
 ) -> Result<LaunchOutcome> {
+    launch_minecraft_with_pid(
+        paths,
+        username,
+        ram_gb,
+        java_args,
+        use_ely_by,
+        on_spawned.map(|cb| -> Box<dyn FnOnce(u32) + Send> { Box::new(move |_| cb()) }),
+    )
+}
+
+pub fn launch_minecraft_with_pid(
+    paths: &LauncherPaths,
+    username: &str,
+    ram_gb: u32,
+    java_args: &str,
+    use_ely_by: bool,
+    on_pid_spawned: Option<Box<dyn FnOnce(u32) + Send>>,
+) -> Result<LaunchOutcome> {
     paths.initialize()?;
     let _ = remove_tl_mods(&paths.game);
 
@@ -164,10 +182,11 @@ pub fn launch_minecraft(
     ));
     let launch_time = std::time::SystemTime::now();
     let mut child = cmd.spawn().context("Не удалось запустить Java")?;
-    paths.write_log(&format!("Minecraft запущен. PID: {}", child.id()));
+    let pid = child.id();
+    paths.write_log(&format!("Minecraft запущен. PID: {pid}"));
 
-    if let Some(cb) = on_spawned {
-        cb();
+    if let Some(cb) = on_pid_spawned {
+        cb(pid);
     }
 
     let status = child.wait().context("Ошибка ожидания процесса Minecraft")?;
@@ -186,12 +205,11 @@ pub fn launch_minecraft(
     }
 
     let details = diagnose_crash(paths, launch_time, status.code());
-    paths.write_log(&format!("Обнаружен аварийный выход:
-{}", details.summary));
+    paths.write_log(&format!("Обнаружен аварийный выход:\n{}", details.summary));
     Ok(LaunchOutcome::Crashed(details))
 }
 
-fn is_graceful_shutdown(game_dir: &Path) -> bool {
+pub(crate) fn is_graceful_shutdown(game_dir: &Path) -> bool {
     let latest_log = game_dir.join("logs").join("latest.log");
     let Ok(text) = fs::read_to_string(&latest_log) else {
         return false;
@@ -204,7 +222,7 @@ fn is_graceful_shutdown(game_dir: &Path) -> bool {
     })
 }
 
-fn diagnose_crash(
+pub(crate) fn diagnose_crash(
     paths: &LauncherPaths,
     since: std::time::SystemTime,
     exit_code: Option<i32>,
@@ -277,7 +295,7 @@ fn diagnose_crash(
     }
 }
 
-fn find_recent_crash_report(
+pub(crate) fn find_recent_crash_report(
     game_dir: &Path,
     since: std::time::SystemTime,
 ) -> Option<(PathBuf, String)> {
@@ -311,7 +329,7 @@ fn find_recent_crash_report(
     Some((path, content))
 }
 
-fn find_recent_hs_err(
+pub(crate) fn find_recent_hs_err(
     game_dir: &Path,
     since: std::time::SystemTime,
 ) -> Option<(PathBuf, String)> {
