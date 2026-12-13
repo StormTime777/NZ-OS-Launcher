@@ -4,7 +4,7 @@
 
 Лаунчер создан для быстрого развёртывания клиента, удобной работы со сборками и стабильного запуска игры без лишних шагов.
 
-<img width="525" height="203" alt="изображение" src="https://github.com/user-attachments/assets/2008811e-8442-4f85-9e86-0916b136a507" /> <img width="693" height="813" alt="изображение" src="https://github.com/user-attachments/assets/8d83f8fd-7166-4455-93c2-604fb1a72adf" />
+<img width="693" height="813" alt="изображение" src="https://github.com/user-attachments/assets/8d83f8fd-7166-4455-93c2-604fb1a72adf" /> <img width="525" height="203" alt="изображение" src="https://github.com/user-attachments/assets/2008811e-8442-4f85-9e86-0916b136a507" /> 
 
 ## Основные возможности
 
