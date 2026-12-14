@@ -30,10 +30,10 @@
 
 1. Установите актуальный toolchain Rust (`rustc` и `cargo`).
 2. Убедитесь, что в корне проекта лежат иконка `nz_os.ico` и шрифты:
-   * `MinecraftDefault.ttf`
-   * `MinecraftDefault-Bold.ttf`
-   * `MinecraftDefault-Italic.ttf`
-   * `MinecraftDefault-BoldItalic.ttf`
+   * `MinafCode.ttf`
+   * `MinafCode-Bold.ttf`
+   * `MinafCode-Italic.ttf`
+   * `MinafCode-BoldItalic.ttf`
 3. Соберите релизный бинарник:
 
 ```powershell
